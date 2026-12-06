@@ -1,0 +1,72 @@
+name: Build Pa'O Key APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip Android project
+        run: |
+          ZIP="$(ls -1t *.zip | head -n 1)"
+          echo "Extracting: $ZIP"
+          unzip -o "$ZIP" -x ".github/*"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Download Unicode fonts
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          curl -fsSL -o app/src/main/assets/fonts/Padauk-Regular.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/padauk/Padauk-Regular.ttf" || true
+          curl -fsSL -o app/src/main/assets/fonts/Padauk-Bold.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/padauk/Padauk-Bold.ttf" || true
+          curl -fsSL -o app/src/main/assets/fonts/NotoSansMyanmar-Regular.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/notosansmyanmar/NotoSansMyanmar%5Bwdth%2Cwght%5D.ttf" || true
+
+      - name: Build APK
+        run: gradle assembleDebug assembleRelease --no-daemon --stacktrace
+
+      - name: Sign Release APK
+        id: prep
+        run: |
+          mkdir -p release_out
+          TAG="v1.0.${{ github.run_number }}"
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          cp app/build/outputs/apk/debug/app-debug.apk "release_out/PaoKey-${TAG}-debug.apk"
+          if [[ -f app/build/outputs/apk/release/app-release-unsigned.apk ]]; then
+            keytool -genkeypair -v -keystore /tmp/ci.jks -alias paokey -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass paokey123 -keypass paokey123 -dname "CN=PaO Key, O=PaO, C=MM"
+            BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            "$BT/zipalign" -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/aligned.apk
+            "$BT/apksigner" sign --ks /tmp/ci.jks --ks-key-alias paokey --ks-pass pass:paokey123 --key-pass pass:paokey123 \
+              --out "release_out/PaoKey-${TAG}-release.apk" /tmp/aligned.apk
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pao-key-apk
+          path: release_out/*.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.tag }}
+          name: "Pa'O Key ${{ steps.prep.outputs.tag }}"
+          files: release_out/*.apk
