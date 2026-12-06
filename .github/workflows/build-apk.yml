@@ -25,7 +25,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK (API 34)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDK_MGR="$(ls -d "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
+          yes | "$SDK_MGR" --licenses > /dev/null 2>&1 || true
+          "$SDK_MGR" "platforms;android-34" "build-tools;34.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -54,7 +59,7 @@ jobs:
           if [[ -f app/build/outputs/apk/release/app-release-unsigned.apk ]]; then
             keytool -genkeypair -v -keystore /tmp/ci.jks -alias paokey -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass paokey123 -keypass paokey123 -dname "CN=PaO Key, O=PaO, C=MM"
-            BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)
             "$BT/zipalign" -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/aligned.apk
             "$BT/apksigner" sign --ks /tmp/ci.jks --ks-key-alias paokey --ks-pass pass:paokey123 --key-pass pass:paokey123 \
               --out "release_out/PaoKey-${TAG}-release.apk" /tmp/aligned.apk
